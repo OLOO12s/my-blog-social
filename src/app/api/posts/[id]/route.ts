@@ -3,13 +3,14 @@ import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import { prisma } from '@/lib/prisma'
 import { z } from 'zod'
+import { sanitizeHtml } from '@/lib/security'
 
 const updatePostSchema = z.object({
   title: z.string().min(1).max(200).optional(),
-  content: z.string().min(1).optional(),
+  content: z.string().min(1).max(50000).optional(),
   published: z.boolean().optional(),
-  coverImage: z.string().optional(),
-  tags: z.array(z.string()).optional(),
+  coverImage: z.string().url().optional().or(z.literal('')).nullable(),
+  tags: z.array(z.string().min(1).max(30)).max(10).optional(),
 })
 
 // GET /api/posts/[id] - 获取单篇文章
@@ -18,6 +19,8 @@ export async function GET(
   { params }: { params: { id: string } }
 ) {
   try {
+    const session = await getServerSession(authOptions)
+    
     const post = await prisma.post.findUnique({
       where: { id: params.id },
       include: {
@@ -71,9 +74,18 @@ export async function GET(
       )
     }
 
+    // 检查权限：草稿只有自己能看
+    if (!post.published) {
+      if (!session?.user?.id || post.authorId !== session.user.id) {
+        return NextResponse.json(
+          { error: '文章不存在或无权访问' },
+          { status: 404 }
+        )
+      }
+    }
+
     return NextResponse.json(post)
   } catch (error) {
-    console.error('Failed to fetch post:', error)
     return NextResponse.json(
       { error: '获取文章失败' },
       { status: 500 }
@@ -98,6 +110,7 @@ export async function PATCH(
 
     const existingPost = await prisma.post.findUnique({
       where: { id: params.id },
+      include: { tags: true },  // 包含现有标签
     })
 
     if (!existingPost) {
@@ -117,23 +130,46 @@ export async function PATCH(
     const body = await req.json()
     const validatedData = updatePostSchema.parse(body)
 
+    // 准备更新数据
+    const updateData: any = {}
+    
+    if (validatedData.title !== undefined) {
+      updateData.title = validatedData.title.trim()
+    }
+    if (validatedData.content !== undefined) {
+      updateData.content = sanitizeHtml(validatedData.content)
+    }
+    if (validatedData.published !== undefined) {
+      updateData.published = validatedData.published
+    }
+    if (validatedData.coverImage !== undefined) {
+      updateData.coverImage = validatedData.coverImage || null
+    }
+
+    // 修复标签更新逻辑
+    if (validatedData.tags !== undefined) {
+      // 获取现有的标签名
+      const currentTagNames = existingPost.tags.map(t => t.name)
+      const newTagNames = validatedData.tags.map(t => t.toLowerCase().trim())
+      
+      // 找出需要断开和连接的标签
+      const tagsToDisconnect = currentTagNames.filter(name => !newTagNames.includes(name))
+      const tagsToConnect = newTagNames.filter(name => !currentTagNames.includes(name))
+      
+      updateData.tags = {
+        // 只断开不再需要的标签
+        disconnect: tagsToDisconnect.map(name => ({ name })),
+        // 连接或创建新标签
+        connectOrCreate: tagsToConnect.map((tag) => ({
+          where: { name: tag },
+          create: { name: tag },
+        })),
+      }
+    }
+
     const post = await prisma.post.update({
       where: { id: params.id },
-      data: {
-        ...(validatedData.title && { title: validatedData.title }),
-        ...(validatedData.content && { content: validatedData.content }),
-        ...(validatedData.published !== undefined && { published: validatedData.published }),
-        ...(validatedData.coverImage !== undefined && { coverImage: validatedData.coverImage }),
-        ...(validatedData.tags && {
-          tags: {
-            set: [],
-            connectOrCreate: validatedData.tags.map((tag) => ({
-              where: { name: tag },
-              create: { name: tag },
-            })),
-          },
-        }),
-      },
+      data: updateData,
       include: {
         author: {
           select: {
@@ -155,7 +191,6 @@ export async function PATCH(
         { status: 400 }
       )
     }
-    console.error('Failed to update post:', error)
     return NextResponse.json(
       { error: '更新文章失败' },
       { status: 500 }
@@ -202,7 +237,6 @@ export async function DELETE(
 
     return NextResponse.json({ success: true })
   } catch (error) {
-    console.error('Failed to delete post:', error)
     return NextResponse.json(
       { error: '删除文章失败' },
       { status: 500 }

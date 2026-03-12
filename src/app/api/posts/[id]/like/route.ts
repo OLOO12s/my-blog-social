@@ -2,12 +2,17 @@ import { NextRequest, NextResponse } from 'next/server'
 import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import { prisma } from '@/lib/prisma'
+import { rateLimitMiddleware, rateLimitConfigs } from '@/lib/rate-limit'
 
 // POST /api/posts/[id]/like - 点赞
 export async function POST(
   req: NextRequest,
   { params }: { params: { id: string } }
 ) {
+  // 限流检查
+  const rateLimit = rateLimitMiddleware(req, rateLimitConfigs.like)
+  if (rateLimit) return rateLimit
+
   try {
     const session = await getServerSession(authOptions)
 
@@ -26,6 +31,14 @@ export async function POST(
       return NextResponse.json(
         { error: '文章不存在' },
         { status: 404 }
+      )
+    }
+
+    // 不能点赞未发布的文章
+    if (!post.published) {
+      return NextResponse.json(
+        { error: '无法点赞该文章' },
+        { status: 403 }
       )
     }
 
@@ -54,7 +67,6 @@ export async function POST(
 
     return NextResponse.json({ success: true })
   } catch (error) {
-    console.error('Failed to like post:', error)
     return NextResponse.json(
       { error: '点赞失败' },
       { status: 500 }
@@ -86,7 +98,6 @@ export async function DELETE(
 
     return NextResponse.json({ success: true })
   } catch (error) {
-    console.error('Failed to unlike post:', error)
     return NextResponse.json(
       { error: '取消点赞失败' },
       { status: 500 }

@@ -7,6 +7,7 @@ import { useParams } from 'next/navigation'
 import { useSession } from 'next-auth/react'
 import { formatDate } from '@/lib/utils'
 import { Heart, MessageCircle, Share2, Bookmark, ArrowLeft } from 'lucide-react'
+import { MarkdownRenderer } from '@/components/markdown-renderer'
 import type { Post } from '@/types'
 import toast from 'react-hot-toast'
 
@@ -30,7 +31,7 @@ export default function PostPage() {
         setLiked(data.likes.some((l: any) => l.userId === session?.user?.id))
       }
     } catch (error) {
-      console.error('Failed to fetch post:', error)
+      // 静默处理错误
     } finally {
       setLoading(false)
     }
@@ -150,12 +151,8 @@ export default function PostPage() {
             </div>
           )}
 
-          {/* Content */}
-          <div className="markdown-content text-gray-700 text-lg leading-relaxed">
-            {post.content.split('\n').map((paragraph, idx) => (
-              <p key={idx}>{paragraph}</p>
-            ))}
-          </div>
+          {/* Content - 使用安全的 Markdown 渲染 */}
+          <MarkdownRenderer content={post.content} />
 
           {/* Actions */}
           <div className="flex items-center justify-between pt-8 mt-8 border-t border-gray-200">
@@ -233,7 +230,10 @@ export default function PostPage() {
                     {formatDate(comment.createdAt)}
                   </span>
                 </div>
-                <p className="text-gray-700 mt-1">{comment.content}</p>
+                {/* 评论内容使用纯文本渲染，防止 XSS */}
+                <p className="text-gray-700 mt-1 whitespace-pre-wrap">
+                  {comment.content}
+                </p>
               </div>
             </div>
           ))}
@@ -263,6 +263,9 @@ function CommentForm({ postId, onCommentAdded }: { postId: string; onCommentAdde
         setContent('')
         onCommentAdded()
         toast.success('评论已发布')
+      } else {
+        const data = await res.json()
+        toast.error(data.error || '评论失败')
       }
     } catch (error) {
       toast.error('评论失败')
@@ -279,6 +282,7 @@ function CommentForm({ postId, onCommentAdded }: { postId: string; onCommentAdde
         placeholder="写下你的评论..."
         className="textarea flex-1"
         rows={2}
+        maxLength={1000}
         required
       />
       <button

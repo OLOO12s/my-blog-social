@@ -3,6 +3,7 @@ import { PrismaAdapter } from '@auth/prisma-adapter'
 import CredentialsProvider from 'next-auth/providers/credentials'
 import bcrypt from 'bcryptjs'
 import { prisma } from './prisma'
+import { normalizeEmail } from './security'
 
 export const authOptions: NextAuthOptions = {
   adapter: PrismaAdapter(prisma) as any,
@@ -18,8 +19,11 @@ export const authOptions: NextAuthOptions = {
           return null
         }
 
+        // 规范化邮箱（转小写）
+        const normalizedEmail = normalizeEmail(credentials.email)
+
         const user = await prisma.user.findUnique({
-          where: { email: credentials.email },
+          where: { email: normalizedEmail },
         })
 
         if (!user || !user.password) {
